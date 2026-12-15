@@ -2,14 +2,17 @@ import os
 from datetime import datetime
 from sqlalchemy import (
     create_engine, Column, Integer, String, Text, 
-    DateTime, Boolean, ForeignKey, text, Index
+    DateTime, Boolean, ForeignKey, JSON
 )
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
-from pgvector.sqlalchemy import Vector
 
-from src.config import DATABASE_URL, EMBEDDING_DIM
+from src.config import DATABASE_URL
 
-engine = create_engine(DATABASE_URL)
+engine = create_engine(
+    DATABASE_URL,
+    client_encoding="utf8",
+    connect_args={"options": "-c client_encoding=utf8"}
+)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -19,7 +22,7 @@ class Document(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     title = Column(String(255), nullable=False)
-    category = Column(String(100), nullable=False)  # "cards", "deposits", "loans"
+    category = Column(String(100), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     chunks = relationship("DocumentChunk", back_populates="document", cascade="all, delete-orphan")
@@ -33,14 +36,14 @@ class DocumentChunk(Base):
     document_id = Column(Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False)
     chunk_index = Column(Integer, nullable=False)
     chunk_text = Column(Text, nullable=False)
-    embedding = Column(Vector(EMBEDDING_DIM))
+    embedding = Column(JSON, nullable=False)  # Вектор 768 чисел хранится в JSON
     created_at = Column(DateTime, default=datetime.utcnow)
 
     document = relationship("Document", back_populates="chunks")
 
 
 class QueryLog(Base):
-    """Таблица 3: Логирование запросов клиентов (требование методички стр. 9)"""
+    """Таблица 3: Логирование запросов клиентов"""
     __tablename__ = "query_logs"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -54,7 +57,7 @@ class QueryLog(Base):
 
 
 class QueryFeedback(Base):
-    """Таблица 4: Пользовательские оценки (Like/Dislike) для анализа ошибок"""
+    """Таблица 4: Пользовательские оценки (Like/Dislike)"""
     __tablename__ = "query_feedbacks"
 
     id = Column(Integer, primary_key=True, index=True)
@@ -66,38 +69,17 @@ class QueryFeedback(Base):
     log = relationship("QueryLog", back_populates="feedback")
 
 
-# ==========================================
-# СКРИПТ АВТОМАТИЧЕСКОЙ МИГРАЦИИ
-# ==========================================
-
 def init_db():
-  
-    with engine.connect() as conn:
-        # Включаем векторное расширение
-        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
-        conn.commit()
-    
-    # Создаем таблицы через SQLAlchemy
     Base.metadata.create_all(bind=engine)
-
-    # Создаем HNSW индекс для ускорения векторного поиска (косинусное расстояние)
-    with engine.connect() as conn:
-        conn.execute(text("""
-            CREATE INDEX IF NOT EXISTS idx_chunks_embedding 
-            ON document_chunks 
-            USING hnsw (embedding vector_cosine_ops);
-        """))
-        conn.commit()
 
 
 if __name__ == "__main__":
     print("Запуск автоматического скрипта создания схемы БД...")
     try:
         init_db()
-        print("\n УСПЕХ: Структура базы данных полностью создана через Python!")
+        print("\n УСПЕХ: Структура базы данных полностью создана в PostgreSQL!")
         print("  - Таблица 'documents' создана")
-        print("  - Таблица 'document_chunks' с полем vector(768) создана")
-        print("  - Векторный индекс HNSW настроен")
+        print("  - Таблица 'document_chunks' с эмбеддингами создана")
         print("  - Таблица 'query_logs' для мониторинга создана")
         print("  - Таблица 'query_feedbacks' для оценки создана")
     except Exception as e:
